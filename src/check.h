@@ -14,7 +14,7 @@ struct Diagnostic {
     std::string file;
     unsigned line = 0;
     unsigned column = 0;
-    std::string code;      // e.g. "GNC001"
+    std::string code;      // e.g. "CCR001"
     std::string checkName; // e.g. "global-null-check"
     std::string message;
 };
@@ -88,7 +88,7 @@ public:
     // Unique kebab-case name used in --checks and // NOLINT(name)
     virtual std::string name() const = 0;
 
-    // Diagnostic code shown in Visual Studio Error List (e.g. "GNC001")
+    // Diagnostic code shown in Visual Studio Error List (e.g. "CCR001")
     virtual std::string code() const = 0;
 
     // One-line summary shown by --list-checks

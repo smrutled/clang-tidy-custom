@@ -1,6 +1,7 @@
 #include "check.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -16,10 +17,10 @@ namespace {
 
 void printUsage() {
     std::cout <<
-        "global-null-check - Extensible C/C++ static checker (linked directly to libclang.lib)\n\n"
+        "cpp-custom-rules - Extensible C/C++ static checker (linked directly to libclang.lib)\n\n"
         "Usage:\n"
-        "  global-null-check [options] <file1.cpp> [file2.cpp ...] [-- <extra-clang-args...>]\n"
-        "  global-null-check [options] @response_file.rsp\n\n"
+        "  cpp-custom-rules [options] <file1.cpp> [file2.cpp ...] [-- <extra-clang-args...>]\n"
+        "  cpp-custom-rules [options] @response_file.rsp\n\n"
         "Options:\n"
         "  --checks=<pattern>         Comma-separated check filter (clang-tidy style, e.g. '*,-unsafe-*')\n"
         "  --list-checks              List all registered checks (respects --checks filter) and exit\n"
@@ -74,7 +75,10 @@ bool parseNonNullSpec(const std::string& spec, AnalyzerOptions& opts) {
     while (std::getline(ss, tok, ',')) {
         if (tok.empty()) continue;
         try {
-            indices.push_back(std::stoi(tok));
+            size_t parsed = 0;
+            int idx = std::stoi(tok, &parsed);
+            if (parsed != tok.size() || idx < 0) return false;
+            indices.push_back(idx);
         } catch (...) {
             return false;
         }
@@ -89,11 +93,17 @@ bool parseNonNullSpec(const std::string& spec, AnalyzerOptions& opts) {
     return true;
 }
 
-void expandResponseFiles(int argc, char** argv, std::vector<std::string>& outArgs) {
+bool expandResponseFiles(int argc, char** argv, std::vector<std::string>& outArgs,
+                         std::string& errorOut) {
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (!arg.empty() && arg[0] == '@' && arg.size() > 1) {
-            std::ifstream ifs(arg.substr(1));
+            std::string rspPath = arg.substr(1);
+            std::ifstream ifs(rspPath);
+            if (!ifs) {
+                errorOut = "could not open response file '" + rspPath + "'";
+                return false;
+            }
             std::string line;
             bool firstLine = true;
             while (std::getline(ifs, line)) {
@@ -122,9 +132,11 @@ void expandResponseFiles(int argc, char** argv, std::vector<std::string>& outArg
             outArgs.push_back(arg);
         }
     }
+    return true;
 }
 
 std::string getEnvVar(const char* name) {
+#ifdef _MSC_VER
     char* buf = nullptr;
     size_t len = 0;
     if (_dupenv_s(&buf, &len, name) == 0 && buf != nullptr) {
@@ -133,6 +145,10 @@ std::string getEnvVar(const char* name) {
         return val;
     }
     return {};
+#else
+    const char* val = std::getenv(name);
+    return val ? std::string(val) : std::string();
+#endif
 }
 
 bool isCFile(const std::string& path) {
@@ -161,7 +177,11 @@ void listChecks(const std::string& filter) {
 
 int main(int argc, char** argv) {
     std::vector<std::string> rawArgs;
-    expandResponseFiles(argc, argv, rawArgs);
+    std::string rspErr;
+    if (!expandResponseFiles(argc, argv, rawArgs, rspErr)) {
+        std::cerr << "cpp-custom-rules: error: " << rspErr << "\n";
+        return 2;
+    }
 
     if (rawArgs.empty()) {
         printUsage();
@@ -221,7 +241,7 @@ int main(int argc, char** argv) {
         } else if (a.rfind("--severity=", 0) == 0) {
             severity = a.substr(11);
             if (severity != "error" && severity != "warning") {
-                std::cerr << "global-null-check: error: invalid --severity value '" << severity
+                std::cerr << "cpp-custom-rules: error: invalid --severity value '" << severity
                           << "' (expected 'error' or 'warning')\n";
                 return 2;
             }
@@ -237,7 +257,7 @@ int main(int argc, char** argv) {
             cppStd = normalizeStd(a.substr(6));
         } else if (a.rfind("--nonnull-func=", 0) == 0) {
             if (!parseNonNullSpec(a.substr(15), opts)) {
-                std::cerr << "global-null-check: error: invalid --nonnull-func format '" << a
+                std::cerr << "cpp-custom-rules: error: invalid --nonnull-func format '" << a
                           << "' (expected NAME:0,1)\n";
                 return 2;
             }
@@ -248,7 +268,7 @@ int main(int argc, char** argv) {
             if (a.size() > 2) defines.push_back(a.substr(2));
             else if (i + 1 < rawArgs.size()) defines.push_back(rawArgs[++i]);
         } else if (!a.empty() && a[0] == '-') {
-            std::cerr << "global-null-check: error: unknown option '" << a << "'\n";
+            std::cerr << "cpp-custom-rules: error: unknown option '" << a << "'\n";
             return 2;
         } else {
             files.push_back(a);
@@ -261,13 +281,13 @@ int main(int argc, char** argv) {
     }
 
     if (files.empty()) {
-        std::cerr << "global-null-check: error: no input source files specified.\n";
+        std::cerr << "cpp-custom-rules: error: no input source files specified.\n";
         return 2;
     }
 
     if (verbose) {
         if (!resourceDir.empty()) {
-            std::cout << "global-null-check: resource-dir " << resourceDir << "\n";
+            std::cout << "cpp-custom-rules: resource-dir " << resourceDir << "\n";
         }
         listChecks(opts.checksFilter);
     }
@@ -307,7 +327,7 @@ int main(int argc, char** argv) {
 
     for (const auto& file : files) {
         if (!fs::exists(file)) {
-            std::cerr << file << "(1,1): error GNC000: source file not found\n";
+            std::cerr << file << "(1,1): error CCR000: source file not found\n";
             ++parseFailures;
             continue;
         }
@@ -320,12 +340,12 @@ int main(int argc, char** argv) {
         }
 
         if (verbose) {
-            std::cout << "global-null-check: analyzing " << file << "\n";
+            std::cout << "cpp-custom-rules: analyzing " << file << "\n";
         }
 
         std::string err;
         if (!runner.analyzeFile(file, fileArgs, allDiags, err)) {
-            std::cerr << file << "(1,1): error GNC000: " << err << "\n";
+            std::cerr << file << "(1,1): error CCR000: " << err << "\n";
             ++parseFailures;
         } else if (opts.showClangErrors && !err.empty()) {
             std::cerr << err;

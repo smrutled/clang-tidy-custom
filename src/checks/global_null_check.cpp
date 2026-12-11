@@ -6,6 +6,9 @@
 
 namespace {
 
+constexpr const char* kCheckName = "global-null-check";
+constexpr const char* kCheckCode = "CCR001";
+
 struct TrackedVar {
     std::string usr;
     std::string name;
@@ -119,7 +122,7 @@ private:
         std::string subject = var.isAlias
             ? ("local pointer '" + var.name + "' (aliased from global '" + var.originGlobalName + "')")
             : ("global pointer '" + var.name + "'");
-        ctx_.emit(site, "GNC001", "global-null-check",
+        ctx_.emit(site, kCheckCode, kCheckName,
                   subject + " " + context + " without a preceding null check");
     }
 
@@ -630,8 +633,8 @@ private:
 
 class GlobalNullCheck final : public Check {
 public:
-    std::string name() const override { return "global-null-check"; }
-    std::string code() const override { return "GNC001"; }
+    std::string name() const override { return kCheckName; }
+    std::string code() const override { return kCheckCode; }
     std::string description() const override {
         return "Flag global pointers (and local aliases) dereferenced or passed to non-null functions without a null check";
     }

@@ -11,11 +11,11 @@ if (-not (Test-Path $ExePath)) {
     exit 1
 }
 
-# Collect expected line numbers marked with EXPECT_GNC001
+# Collect expected line numbers marked with EXPECT_CCR001
 $lines = Get-Content $TestFile
 $expectedLines = @()
 for ($i = 0; $i -lt $lines.Count; $i++) {
-    if ($lines[$i] -match 'EXPECT_GNC001') {
+    if ($lines[$i] -match 'EXPECT_CCR001') {
         $expectedLines += ($i + 1)
     }
 }
@@ -32,7 +32,7 @@ if ($exitCode -ne 1) {
 
 $actualLines = @()
 foreach ($line in $output) {
-    if ($line -match '\((\d+),\d+\):\s+error\s+GNC001:') {
+    if ($line -match '\((\d+),\d+\):\s+error\s+CCR001:') {
         $actualLines += [int]$Matches[1]
     }
 }
@@ -61,7 +61,7 @@ if ($LASTEXITCODE -ne 0) {
     Write-Error "Expected exit code 0 in --severity=warning mode, got $LASTEXITCODE"
     exit 1
 }
-$warnCount = ($warnOut | Select-String -Pattern 'warning\s+GNC001:').Count
+$warnCount = ($warnOut | Select-String -Pattern 'warning\s+CCR001:').Count
 if ($warnCount -ne $expectedLines.Count) {
     Write-Error "Expected $expectedLines.Count warnings, got $warnCount"
     exit 1
@@ -75,7 +75,7 @@ if ($LASTEXITCODE -ne 1) {
     Write-Error "Expected exit code 1 in --char-only mode, got $LASTEXITCODE"
     exit 1
 }
-$charCount = ($charOut | Select-String -Pattern 'error\s+GNC001:').Count
+$charCount = ($charOut | Select-String -Pattern 'error\s+CCR001:').Count
 $expectedCharCount = $expectedLines.Count - 2
 if ($charCount -ne $expectedCharCount) {
     Write-Host ($charOut -join "`n")
@@ -94,12 +94,12 @@ if ($LASTEXITCODE -ne 0 -or $listOut -notmatch '\[x\]\s+global-null-check' -or $
 }
 Write-Host "PASS: --list-checks reports registered checks accurately." -ForegroundColor Green
 
-# Test --checks=-*,unsafe-c-string-api runs only GNC002 and respects NOLINT(unsafe-c-string-api)
+# Test --checks=-*,unsafe-c-string-api runs only CCR002 and respects NOLINT(unsafe-c-string-api)
 Write-Host "Testing --checks=-*,unsafe-c-string-api..."
-$expectedGnc002 = @()
+$expectedCcr002 = @()
 for ($i = 0; $i -lt $lines.Count; $i++) {
-    if ($lines[$i] -match 'EXPECT_GNC002') {
-        $expectedGnc002 += ($i + 1)
+    if ($lines[$i] -match 'EXPECT_CCR002') {
+        $expectedCcr002 += ($i + 1)
     }
 }
 $g2Out = & $ExePath --checks=-*,unsafe-c-string-api $TestFile 2>&1
@@ -108,27 +108,27 @@ if ($LASTEXITCODE -ne 1) {
     Write-Error "Expected exit code 1 for unsafe-c-string-api check, got $LASTEXITCODE"
     exit 1
 }
-$actualGnc002 = @()
+$actualCcr002 = @()
 foreach ($line in $g2Out) {
-    if ($line -match '\((\d+),\d+\):\s+error\s+GNC002:.*\[unsafe-c-string-api\]') {
-        $actualGnc002 += [int]$Matches[1]
-    } elseif ($line -match 'GNC001') {
-        Write-Error "Unexpected GNC001 diagnostic when global-null-check was disabled: $line"
+    if ($line -match '\((\d+),\d+\):\s+error\s+CCR002:.*\[unsafe-c-string-api\]') {
+        $actualCcr002 += [int]$Matches[1]
+    } elseif ($line -match 'CCR001') {
+        Write-Error "Unexpected CCR001 diagnostic when global-null-check was disabled: $line"
         exit 1
     }
 }
-if (($actualGnc002 -join ',') -ne ($expectedGnc002 -join ',')) {
+if (($actualCcr002 -join ',') -ne ($expectedCcr002 -join ',')) {
     Write-Host ($g2Out -join "`n")
-    Write-Error "Expected GNC002 on line(s) [$($expectedGnc002 -join ',')], got [$($actualGnc002 -join ',')]"
+    Write-Error "Expected CCR002 on line(s) [$($expectedCcr002 -join ',')], got [$($actualCcr002 -join ',')]"
     exit 1
 }
-Write-Host "PASS: --checks=-*,unsafe-c-string-api matched exact GNC002 line(s) and respected NOLINT." -ForegroundColor Green
+Write-Host "PASS: --checks=-*,unsafe-c-string-api matched exact CCR002 line(s) and respected NOLINT." -ForegroundColor Green
 
 # Test --checks=* runs BOTH checks together
 Write-Host "Testing --checks=* (all checks combined)..."
 $allOut = & $ExePath --checks=* --nonnull-func=CustomConsume:0 $TestFile 2>&1
-$allCount = ($allOut | Select-String -Pattern 'error\s+GNC\d+:').Count
-$expectedAll = $expectedLines.Count + $expectedGnc002.Count
+$allCount = ($allOut | Select-String -Pattern 'error\s+CCR\d+:').Count
+$expectedAll = $expectedLines.Count + $expectedCcr002.Count
 if ($LASTEXITCODE -ne 1 -or $allCount -ne $expectedAll) {
     Write-Host ($allOut -join "`n")
     Write-Error "Expected $expectedAll total diagnostics with --checks=*, got $allCount (exit=$LASTEXITCODE)"

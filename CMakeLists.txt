@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GlobalNullCheck LANGUAGES CXX)
+project(cpp-custom-rules LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,11 +20,15 @@ if(DEFINED ENV{VSINSTALLDIR})
         "$ENV{VSINSTALLDIR}/VC/Tools/Llvm/lib"
     )
 endif()
-# Derive VC root from cl.exe path (e.g. .../VC/Tools/MSVC/<ver>/bin/Hostx64/x64/cl.exe)
+# Derive VC Tools / LLVM lib dir from compiler path
+# e.g. .../VC/Tools/MSVC/<ver>/bin/Hostx64/x64/cl.exe  -> ../../../../../Llvm/x64/lib
+# e.g. .../VC/Tools/Llvm/x64/bin/clang-cl.exe          -> ../lib
 if(CMAKE_CXX_COMPILER)
     get_filename_component(_cc_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
-    get_filename_component(_vc_tools "${_cc_dir}/../../../.." ABSOLUTE)
+    get_filename_component(_cc_parent_lib "${_cc_dir}/../lib" ABSOLUTE)
+    get_filename_component(_vc_tools "${_cc_dir}/../../../../.." ABSOLUTE)
     list(APPEND _LIBCLANG_HINTS
+        "${_cc_parent_lib}"
         "${_vc_tools}/Llvm/x64/lib"
         "${_vc_tools}/Llvm/lib"
     )
@@ -70,39 +74,39 @@ set(CHECK_SOURCES
     src/checks/unsafe_cstring_check.cpp
 )
 
-add_executable(global-null-check
+add_executable(cpp-custom-rules
     src/main.cpp
     src/check.cpp
     ${CHECK_SOURCES}
 )
 
-target_include_directories(global-null-check PRIVATE src)
-target_link_libraries(global-null-check PRIVATE "${LIBCLANG_LIB}")
+target_include_directories(cpp-custom-rules PRIVATE src)
+target_link_libraries(cpp-custom-rules PRIVATE "${LIBCLANG_LIB}")
 
 if(LIBCLANG_STATIC)
-    target_compile_definitions(global-null-check PRIVATE LIBCLANG_STATIC)
+    target_compile_definitions(cpp-custom-rules PRIVATE LIBCLANG_STATIC)
 endif()
 
 if(CLANG_RESOURCE_DIR)
     message(STATUS "Default Clang resource dir: ${CLANG_RESOURCE_DIR}")
-    target_compile_definitions(global-null-check PRIVATE
+    target_compile_definitions(cpp-custom-rules PRIVATE
         DEFAULT_CLANG_RESOURCE_DIR="${CLANG_RESOURCE_DIR}"
     )
 endif()
 
 if(MSVC)
-    target_compile_options(global-null-check PRIVATE /W4 /permissive- /EHsc)
+    target_compile_options(cpp-custom-rules PRIVATE /W4 /permissive- /EHsc)
 endif()
 
 enable_testing()
 add_test(
-    NAME GlobalNullCheckSuite
+    NAME CppCustomRulesSuite
     COMMAND powershell -NoProfile -ExecutionPolicy Bypass
-            -File "${CMAKE_SOURCE_DIR}/tests/run_tests.ps1"
-            -ExePath "$<TARGET_FILE:global-null-check>"
+            -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tests.ps1"
+            -ExePath "$<TARGET_FILE:cpp-custom-rules>"
 )
 if(EXISTS "${_LIBCLANG_BIN_DIR}/libclang.dll")
-    set_tests_properties(GlobalNullCheckSuite PROPERTIES
+    set_tests_properties(CppCustomRulesSuite PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_LIBCLANG_BIN_DIR}"
     )
 endif()

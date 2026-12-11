@@ -22,65 +22,65 @@ char* get_unknown();
 // ============================================================================
 
 size_t bad_strlen() {
-    return std::strlen(g_str); // EXPECT_GNC001
+    return std::strlen(g_str); // EXPECT_CCR001
 }
 
 size_t bad_extern_strlen() {
-    return std::strlen(g_extern_str); // EXPECT_GNC001
+    return std::strlen(g_extern_str); // EXPECT_CCR001
 }
 
 int bad_strcmp_arg2() {
-    return std::strcmp("hello", g_str); // EXPECT_GNC001
+    return std::strcmp("hello", g_str); // EXPECT_CCR001
 }
 
 char bad_deref() {
-    return *g_str; // EXPECT_GNC001
+    return *g_str; // EXPECT_CCR001
 }
 
 char bad_subscript() {
-    return g_str[0]; // EXPECT_GNC001
+    return g_str[0]; // EXPECT_CCR001
 }
 
 int bad_arrow_field() {
-    return g_widget->value; // EXPECT_GNC001
+    return g_widget->value; // EXPECT_CCR001
 }
 
 int bad_arrow_method() {
-    return g_widget->ping(); // EXPECT_GNC001
+    return g_widget->ping(); // EXPECT_CCR001
 }
 
 size_t bad_local_alias() {
     char* p = g_str;
-    return std::strlen(p); // EXPECT_GNC001
+    return std::strlen(p); // EXPECT_CCR001
 }
 
 size_t bad_reassigned_null() {
     if (!g_str) return 0;
     g_str = nullptr;
-    return std::strlen(g_str); // EXPECT_GNC001
+    return std::strlen(g_str); // EXPECT_CCR001
 }
 
 size_t bad_reassigned_unknown() {
     if (!g_str) return 0;
     g_str = get_unknown();
-    return std::strlen(g_str); // EXPECT_GNC001
+    return std::strlen(g_str); // EXPECT_CCR001
 }
 
 size_t bad_after_free() {
     if (!g_str) return 0;
     std::free(g_str);
-    return std::strlen(g_str); // EXPECT_GNC001
+    return std::strlen(g_str); // EXPECT_CCR001
 }
 
 size_t bad_after_addr_taken() {
     if (!g_str) return 0;
     maybe_reset(&g_str);
-    return std::strlen(g_str); // EXPECT_GNC001
+    return std::strlen(g_str); // EXPECT_CCR001
 }
 
 size_t bad_wrong_if_branch() {
     if (g_str == nullptr) {
-        return std::strlen(g_str); // EXPECT_GNC001
+        return std::strlen(g_str); // EXPECT_CCR001
     }
     return 1;
 }
@@ -88,20 +88,20 @@ size_t bad_wrong_if_branch() {
 void bad_lambda_captures_global() {
     if (!g_str) return;
     auto fn = []() {
-        return std::strlen(g_str); // EXPECT_GNC001
+        return std::strlen(g_str); // EXPECT_CCR001
     };
     (void)fn;
 }
 
 void bad_custom_nonnull() {
-    CustomConsume(g_str); // EXPECT_GNC001
+    CustomConsume(g_str); // EXPECT_CCR001
 }
 
 size_t bad_only_one_branch_init(bool cond) {
     if (cond) {
         g_str = const_cast<char*>("ok");
     }
-    return std::strlen(g_str); // EXPECT_GNC001
+    return std::strlen(g_str); // EXPECT_CCR001
 }
 
 // ============================================================================
@@ -233,11 +233,11 @@ size_t good_local_non_global_ptr(const char* param) {
 }
 
 // ============================================================================
-// OPT-IN CHECK TEST (unsafe-c-string-api / GNC002)
+// OPT-IN CHECK TEST (unsafe-c-string-api / CCR002)
 // ============================================================================
 
 void test_unsafe_cstring(char* dst, const char* src) {
-    std::strcpy(dst, src); // EXPECT_GNC002
+    std::strcpy(dst, src); // EXPECT_CCR002
     std::strcpy(dst, src); // NOLINT(unsafe-c-string-api)
 }
 

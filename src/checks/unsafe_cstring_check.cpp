@@ -10,7 +10,7 @@ namespace {
 class UnsafeCStringCheck final : public Check {
 public:
     std::string name() const override { return "unsafe-c-string-api"; }
-    std::string code() const override { return "GNC002"; }
+    std::string code() const override { return "CCR002"; }
     std::string description() const override {
         return "Flag unbounded C string functions (strcpy, strcat, sprintf, gets, etc.) in favor of bounded alternatives";
     }

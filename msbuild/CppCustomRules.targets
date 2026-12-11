@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    Drop-in MSBuild integration for cpp-custom-rules.
+    Add this line near the bottom of your C++ .vcxproj (after Microsoft.Cpp.targets):
+
+      <Import Project="path\to\CppCustomRules.targets" />
+
+    Optional properties you can override in your .vcxproj or Directory.Build.props:
+      <EnableCppCustomRules>true</EnableCppCustomRules>
+      <CppCustomRulesSeverity>error</CppCustomRulesSeverity>        (error | warning)
+      <CppCustomRulesChecks></CppCustomRulesChecks>                 (e.g. * or global-null-check,unsafe-c-string-api)
+      <CppCustomRulesExe>path\to\cpp-custom-rules.exe</CppCustomRulesExe>
+      <CppCustomRulesExtraArgs></CppCustomRulesExtraArgs>           (e.g. - -char-only - -nonnull-func=MyFunc:0)
+  -->
+
+  <PropertyGroup>
+    <EnableCppCustomRules Condition="'$(EnableCppCustomRules)' == ''">true</EnableCppCustomRules>
+    <CppCustomRulesSeverity Condition="'$(CppCustomRulesSeverity)' == ''">error</CppCustomRulesSeverity>
+    <CppCustomRulesChecks Condition="'$(CppCustomRulesChecks)' == ''"></CppCustomRulesChecks>
+    <CppCustomRulesExe Condition="'$(CppCustomRulesExe)' == ''">$(MSBuildThisFileDirectory)..\build\Release\cpp-custom-rules.exe</CppCustomRulesExe>
+    <CppCustomRulesExe Condition="!Exists('$(CppCustomRulesExe)') and Exists('$(MSBuildThisFileDirectory)..\build\cpp-custom-rules.exe')">$(MSBuildThisFileDirectory)..\build\cpp-custom-rules.exe</CppCustomRulesExe>
+    <CppCustomRulesExtraArgs Condition="'$(CppCustomRulesExtraArgs)' == ''"></CppCustomRulesExtraArgs>
+  </PropertyGroup>
+
+  <Target Name="RunCppCustomRules"
+          BeforeTargets="ClCompile"
+          Condition="'$(EnableCppCustomRules)' == 'true'">
+
+    <Error Condition="!Exists('$(CppCustomRulesExe)')"
+           Text="cpp-custom-rules.exe not found at '$(CppCustomRulesExe)'. Build cpp-custom-rules or set &lt;CppCustomRulesExe&gt;." />
+
+    <ItemGroup>
+      <_CcrSources Include="@(ClCompile)"
+                   Condition="'%(ClCompile.ExcludedFromBuild)' != 'true'" />
+    </ItemGroup>
+
+    <PropertyGroup>
+      <_CcrRspFile>$(IntDir)cpp-custom-rules.rsp</_CcrRspFile>
+      <_CcrStd>%(ClCompile.LanguageStandard)</_CcrStd>
+      <_CcrStd Condition="'$(_CcrStd)' == '' or '$(_CcrStd)' == 'Default'">c++17</_CcrStd>
+      <_CcrIncludes>$(IncludePath);$(ProjectDir);@(_CcrSources->'%(AdditionalIncludeDirectories)', ';')</_CcrIncludes>
+      <_CcrDefines>@(_CcrSources->'%(PreprocessorDefinitions)', ';')</_CcrDefines>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_CcrIncludeItems Include="$(_CcrIncludes)" />
+      <_CcrDefineItems Include="$(_CcrDefines)" />
+      <_CcrRspLines Include="--severity=$(CppCustomRulesSeverity)" />
+      <_CcrRspLines Include="--checks=$(CppCustomRulesChecks)" Condition="'$(CppCustomRulesChecks)' != ''" />
+      <_CcrRspLines Include="--std=$(_CcrStd)" />
+      <_CcrRspLines Include="-I%(_CcrIncludeItems.Identity)" Condition="'%(_CcrIncludeItems.Identity)' != ''" />
+      <_CcrRspLines Include="-D%(_CcrDefineItems.Identity)" Condition="'%(_CcrDefineItems.Identity)' != ''" />
+      <_CcrRspLines Include="%(_CcrSources.FullPath)" />
+    </ItemGroup>
+
+    <MakeDir Directories="$(IntDir)" Condition="!Exists('$(IntDir)')" />
+    <WriteLinesToFile File="$(_CcrRspFile)" Lines="@(_CcrRspLines)" Overwrite="true" Encoding="UTF-8" />
+
+    <Message Importance="Normal" Text="Running cpp-custom-rules on @(_CcrSources->Count()) file(s)..." />
+    <Exec Command="set &quot;PATH=$(VCInstallDir)Tools\Llvm\x64\bin;%PATH%&quot; &amp;&amp; &quot;$(CppCustomRulesExe)&quot; $(CppCustomRulesExtraArgs) &quot;@$(_CcrRspFile)&quot;"
+          ConsoleToMSBuild="false" />
+  </Target>
+</Project>
