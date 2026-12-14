@@ -1,0 +1,12 @@
+<Project>
+  <Import Project="$(CppCustomRulesRoot)\examples\Directory.Build.props" />
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <CppCustomRulesSeverity>error</CppCustomRulesSeverity>
+    <CppCustomRulesExtraArgs>--fail-on-clang-errors --verbose</CppCustomRulesExtraArgs>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>COMMON_CONFIG=42;DROP_ME;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

@@ -23,6 +23,7 @@ struct AnalyzerOptions {
     bool charOnly = false;
     bool checkHeaders = false;
     bool showClangErrors = false;
+    bool failOnClangErrors = false;
     std::string checksFilter; // clang-tidy style: e.g. "-*,global-null-check" or "*"
     std::unordered_map<std::string, std::vector<int>> nonNullFunctions;
 
@@ -52,6 +53,7 @@ public:
     std::string getSpelling(CXCursor c) const;
     std::string getUSR(CXCursor c) const;
     std::vector<std::string> getTokenSpellings(CXCursor c) const;
+    std::vector<unsigned> headerSeparators(CXCursor stmt) const;
     std::string getBinaryOpSpelling(CXCursor binOp) const;
     std::string getUnaryOpSpelling(CXCursor unOp) const;
 
@@ -67,10 +69,10 @@ private:
     CXTranslationUnit tu_;
     const AnalyzerOptions& options_;
     std::vector<Diagnostic>& diags_;
-    std::unordered_map<std::string, std::vector<std::string>> fileLinesCache_;
+    std::unordered_map<CXFile, std::unordered_map<unsigned, std::string>> comments_;
     std::set<std::tuple<std::string, unsigned, unsigned, std::string>> emittedKeys_;
 
-    bool isLineSuppressed(const std::string& filePath, unsigned line,
+    bool isLineSuppressed(CXFile file, unsigned line,
                           const std::string& checkName, const std::string& code);
     void walkFunctions(CXCursor cursor,
                        const std::function<void(CXCursor, CXCursor)>& fn) const;
@@ -156,4 +158,5 @@ public:
 private:
     AnalyzerOptions options_;
     std::vector<std::unique_ptr<Check>> checks_;
+    std::unique_ptr<void, decltype(&clang_disposeIndex)> index_;
 };

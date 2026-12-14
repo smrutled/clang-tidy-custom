@@ -17,48 +17,64 @@
   <PropertyGroup>
     <EnableCppCustomRules Condition="'$(EnableCppCustomRules)' == ''">true</EnableCppCustomRules>
     <CppCustomRulesSeverity Condition="'$(CppCustomRulesSeverity)' == ''">error</CppCustomRulesSeverity>
-    <CppCustomRulesChecks Condition="'$(CppCustomRulesChecks)' == ''"></CppCustomRulesChecks>
-    <CppCustomRulesExe Condition="'$(CppCustomRulesExe)' == ''">$(MSBuildThisFileDirectory)..\build\Release\cpp-custom-rules.exe</CppCustomRulesExe>
-    <CppCustomRulesExe Condition="!Exists('$(CppCustomRulesExe)') and Exists('$(MSBuildThisFileDirectory)..\build\cpp-custom-rules.exe')">$(MSBuildThisFileDirectory)..\build\cpp-custom-rules.exe</CppCustomRulesExe>
-    <CppCustomRulesExtraArgs Condition="'$(CppCustomRulesExtraArgs)' == ''"></CppCustomRulesExtraArgs>
+    <CppCustomRulesExe Condition="'$(CppCustomRulesExe)' == '' and Exists('$(MSBuildThisFileDirectory)..\build\Release\cpp-custom-rules.exe')">$(MSBuildThisFileDirectory)..\build\Release\cpp-custom-rules.exe</CppCustomRulesExe>
+    <CppCustomRulesExe Condition="'$(CppCustomRulesExe)' == ''">$(MSBuildThisFileDirectory)..\build\cpp-custom-rules.exe</CppCustomRulesExe>
   </PropertyGroup>
 
+  <Target Name="_CollectCppCustomRulesSources">
+    <ItemGroup>
+      <_CcrSources Include="@(ClCompile)" Condition="'%(ClCompile.ExcludedFromBuild)' != 'true'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Batch by compiler settings so one source cannot change another's preprocessing.
+       No Inputs: run on every ClCompile, including when only a header changed. -->
   <Target Name="RunCppCustomRules"
           BeforeTargets="ClCompile"
-          Condition="'$(EnableCppCustomRules)' == 'true'">
-
-    <Error Condition="!Exists('$(CppCustomRulesExe)')"
+          DependsOnTargets="_CollectCppCustomRulesSources"
+          Condition="'$(EnableCppCustomRules)' == 'true' and '$(DesignTimeBuild)' != 'true'"
+          Outputs="%(_CcrSources.LanguageStandard);%(_CcrSources.AdditionalIncludeDirectories);%(_CcrSources.PreprocessorDefinitions);%(_CcrSources.ForcedIncludeFiles);%(_CcrSources.UndefinePreprocessorDefinitions);%(_CcrSources.RuntimeLibrary)"
+          Returns="">
+    <Error Condition="'@(_CcrSources)' != '' and !Exists('$(CppCustomRulesExe)')"
            Text="cpp-custom-rules.exe not found at '$(CppCustomRulesExe)'. Build cpp-custom-rules or set &lt;CppCustomRulesExe&gt;." />
 
-    <ItemGroup>
-      <_CcrSources Include="@(ClCompile)"
-                   Condition="'%(ClCompile.ExcludedFromBuild)' != 'true'" />
-    </ItemGroup>
-
     <PropertyGroup>
-      <_CcrRspFile>$(IntDir)cpp-custom-rules.rsp</_CcrRspFile>
-      <_CcrStd>%(ClCompile.LanguageStandard)</_CcrStd>
+      <_CcrRspFile>$(IntDir)$(MSBuildProjectName).cpp-custom-rules.rsp</_CcrRspFile>
+      <_CcrStd>%(_CcrSources.LanguageStandard)</_CcrStd>
       <_CcrStd Condition="'$(_CcrStd)' == '' or '$(_CcrStd)' == 'Default'">c++17</_CcrStd>
-      <_CcrIncludes>$(IncludePath);$(ProjectDir);@(_CcrSources->'%(AdditionalIncludeDirectories)', ';')</_CcrIncludes>
-      <_CcrDefines>@(_CcrSources->'%(PreprocessorDefinitions)', ';')</_CcrDefines>
     </PropertyGroup>
-
     <ItemGroup>
-      <_CcrIncludeItems Include="$(_CcrIncludes)" />
-      <_CcrDefineItems Include="$(_CcrDefines)" />
+      <_CcrIncludes Include="%(_CcrSources.AdditionalIncludeDirectories)" />
+      <!-- Keep custom IncludePath entries visible during header analysis. -->
+      <_CcrProjectPaths Include="$(IncludePath)" />
+      <_CcrProjectPaths Remove="$(VC_IncludePath);$(WindowsSDK_IncludePath)" />
+      <_CcrIncludes Include="@(_CcrProjectPaths)" />
+      <_CcrSystem Include="$(IncludePath)" Exclude="@(_CcrProjectPaths)" />
+      <_CcrUndefines Include="%(_CcrSources.UndefinePreprocessorDefinitions)" />
+      <_CcrDefines Include="_MT" Condition="'%(_CcrSources.RuntimeLibrary)' != ''" />
+      <_CcrDefines Include="_DLL" Condition="'%(_CcrSources.RuntimeLibrary)' == 'MultiThreadedDLL' or '%(_CcrSources.RuntimeLibrary)' == 'MultiThreadedDebugDLL'" />
+      <_CcrDefines Include="_DEBUG" Condition="'%(_CcrSources.RuntimeLibrary)' == 'MultiThreadedDebug' or '%(_CcrSources.RuntimeLibrary)' == 'MultiThreadedDebugDLL'" />
+      <_CcrDefines Include="%(_CcrSources.PreprocessorDefinitions)" />
+      <_CcrForced Include="%(_CcrSources.ForcedIncludeFiles)" />
       <_CcrRspLines Include="--severity=$(CppCustomRulesSeverity)" />
-      <_CcrRspLines Include="--checks=$(CppCustomRulesChecks)" Condition="'$(CppCustomRulesChecks)' != ''" />
+      <_CcrRspLines Include="--checks=$([MSBuild]::Escape('$(CppCustomRulesChecks)'))" Condition="'$(CppCustomRulesChecks)' != ''" />
       <_CcrRspLines Include="--std=$(_CcrStd)" />
-      <_CcrRspLines Include="-I%(_CcrIncludeItems.Identity)" Condition="'%(_CcrIncludeItems.Identity)' != ''" />
-      <_CcrRspLines Include="-D%(_CcrDefineItems.Identity)" Condition="'%(_CcrDefineItems.Identity)' != ''" />
-      <_CcrRspLines Include="%(_CcrSources.FullPath)" />
+      <_CcrRspLines Include="@(_CcrIncludes->'-I%(Identity)')" />
+      <_CcrRspLines Include="@(_CcrDefines->'-D%(Identity)')" />
+      <_CcrRspLines Include="@(_CcrSources->'%(FullPath)')" />
+      <_CcrRspLines Include="--" />
+      <_CcrRspLines Include="--target=i686-pc-windows-msvc" Condition="'$(Platform)' == 'Win32'" />
+      <_CcrRspLines Include="--target=aarch64-pc-windows-msvc" Condition="'$(Platform)' == 'ARM64'" />
+      <_CcrRspLines Include="@(_CcrUndefines->'-U%(Identity)')" />
+      <_CcrRspLines Include="@(_CcrSystem->'-isystem%(Identity)')" />
+      <_CcrRspLines Include="@(_CcrForced->'-include%(Identity)')" />
     </ItemGroup>
 
-    <MakeDir Directories="$(IntDir)" Condition="!Exists('$(IntDir)')" />
-    <WriteLinesToFile File="$(_CcrRspFile)" Lines="@(_CcrRspLines)" Overwrite="true" Encoding="UTF-8" />
+    <MakeDir Directories="$(IntDir)" Condition="'@(_CcrSources)' != '' and !Exists('$(IntDir)')" />
+    <WriteLinesToFile Condition="'@(_CcrSources)' != ''" File="$(_CcrRspFile)" Lines="@(_CcrRspLines)" Overwrite="true" Encoding="UTF-8" />
 
-    <Message Importance="Normal" Text="Running cpp-custom-rules on @(_CcrSources->Count()) file(s)..." />
-    <Exec Command="set &quot;PATH=$(VCInstallDir)Tools\Llvm\x64\bin;%PATH%&quot; &amp;&amp; &quot;$(CppCustomRulesExe)&quot; $(CppCustomRulesExtraArgs) &quot;@$(_CcrRspFile)&quot;"
+    <Message Condition="'@(_CcrSources)' != ''" Importance="Normal" Text="Running cpp-custom-rules on @(_CcrSources->Count()) file(s)..." />
+    <Exec Condition="'@(_CcrSources)' != ''" Command="set &quot;PATH=$(VCInstallDir)Tools\Llvm\x64\bin;%PATH%&quot; &amp;&amp; &quot;$(CppCustomRulesExe)&quot; $(CppCustomRulesExtraArgs) &quot;@$(_CcrRspFile)&quot;"
           ConsoleToMSBuild="false" />
   </Target>
 </Project>

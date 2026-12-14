@@ -26,13 +26,14 @@ void printUsage() {
         "  --list-checks              List all registered checks (respects --checks filter) and exit\n"
         "  --severity=error|warning   Diagnostic severity (default: error; 'error' fails the build)\n"
         "  --char-only                (global-null-check) Only check global char*/wchar_t* pointers\n"
-        "  --check-headers            Also report diagnostics in included headers\n"
+        "  --check-headers            Also report diagnostics in non-system headers\n"
         "  --nonnull-func=NAME:0,1    (global-null-check) Add function & 0-based non-null arg indices\n"
         "  --include-dirs=D1;D2       Semicolon-separated include directories (MSBuild-friendly)\n"
         "  --defines=M1;M2=1          Semicolon-separated preprocessor macros (MSBuild-friendly)\n"
         "  --std=<std>                C++ standard (c++17, c++20, stdcpp17, stdcpp20, stdcpplatest)\n"
         "  --resource-dir=<path>      Override Clang builtin resource directory\n"
-        "  --show-clang-errors        Print Clang frontend parse errors to stderr\n"
+        "  --show-clang-errors        Show all frontend errors instead of the first\n"
+        "  --fail-on-clang-errors     Treat incomplete analysis as a parse failure (exit 2)\n"
         "  --verbose                  Print enabled checks and analyzed files\n"
         "  -h, --help                 Show this help message\n";
 }
@@ -236,6 +237,8 @@ int main(int argc, char** argv) {
             opts.checkHeaders = true;
         } else if (a == "--show-clang-errors") {
             opts.showClangErrors = true;
+        } else if (a == "--fail-on-clang-errors") {
+            opts.failOnClangErrors = true;
         } else if (a == "--verbose") {
             verbose = true;
         } else if (a.rfind("--severity=", 0) == 0) {
@@ -295,7 +298,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> baseArgs;
     baseArgs.push_back("-fms-compatibility");
     baseArgs.push_back("-fms-extensions");
-    baseArgs.push_back("-fdelayed-template-parsing");
+    baseArgs.push_back("-fno-delayed-template-parsing");
     baseArgs.push_back("-Wno-everything");
 
     if (!resourceDir.empty()) {
@@ -347,12 +350,16 @@ int main(int argc, char** argv) {
         if (!runner.analyzeFile(file, fileArgs, allDiags, err)) {
             std::cerr << file << "(1,1): error CCR000: " << err << "\n";
             ++parseFailures;
-        } else if (opts.showClangErrors && !err.empty()) {
-            std::cerr << err;
+        } else if (!err.empty()) {
+            std::cerr << file << "(1,1): warning CCR000: incomplete analysis: " << err;
         }
     }
 
+    // The same inline function can appear in many translation units in this batch.
+    std::set<std::tuple<std::string, unsigned, unsigned, std::string, std::string>> reported;
     for (const auto& d : allDiags) {
+        if (opts.checkHeaders && !reported.emplace(d.file, d.line, d.column, d.code, d.message).second)
+            continue;
         std::cout << d.file << "(" << d.line << "," << d.column << "): "
                   << severity << " " << d.code << ": " << d.message
                   << " [" << d.checkName << "]\n";

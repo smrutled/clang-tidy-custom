@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.vcxproj'">
+    <CppCustomRulesRoot Condition="'$(CppCustomRulesRoot)' == ''">$(MSBuildThisFileDirectory)Tools\ClangTidyCustom</CppCustomRulesRoot>
+    <ForceImportAfterCppTargets>$(CppCustomRulesRoot)\msbuild\CppCustomRules.targets</ForceImportAfterCppTargets>
+    <CppCustomRulesSeverity>warning</CppCustomRulesSeverity>
+    <CppCustomRulesExtraArgs>--check-headers</CppCustomRulesExtraArgs>
+  </PropertyGroup>
+
+  <!-- The Visual C++ import hook silently skips missing files. Surface setup errors. -->
+  <Target Name="VerifyCppCustomRulesImport" BeforeTargets="ClCompile"
+          Condition="'$(MSBuildProjectExtension)' == '.vcxproj' and '$(EnableCppCustomRules)' != 'false' and '$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(ForceImportAfterCppTargets)' != '$(CppCustomRulesRoot)\msbuild\CppCustomRules.targets' or !Exists('$(ForceImportAfterCppTargets)')"
+           Text="Check CppCustomRulesRoot and ForceImportAfterCppTargets in Directory.Build.props. Expected $(CppCustomRulesRoot)\msbuild\CppCustomRules.targets." />
+  </Target>
+</Project>

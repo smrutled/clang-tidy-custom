@@ -15,7 +15,7 @@ if (-not (Test-Path $ExePath)) {
 $lines = Get-Content $TestFile
 $expectedLines = @()
 for ($i = 0; $i -lt $lines.Count; $i++) {
-    if ($lines[$i] -match 'EXPECT_CCR001') {
+    foreach ($marker in [regex]::Matches($lines[$i], 'EXPECT_CCR001')) {
         $expectedLines += ($i + 1)
     }
 }
@@ -37,21 +37,10 @@ foreach ($line in $output) {
     }
 }
 
-$missing = $expectedLines | Where-Object { $_ -notin $actualLines }
-$unexpected = $actualLines | Where-Object { $_ -notin $expectedLines }
-
-if ($missing.Count -gt 0 -or $unexpected.Count -gt 0) {
-    Write-Host "=== Tool Output ==="
+if (($actualLines -join ',') -ne ($expectedLines -join ',')) {
     Write-Host ($output -join "`n")
-    if ($missing.Count -gt 0) {
-        Write-Host "MISSING expected diagnostics on line(s): $($missing -join ', ')" -ForegroundColor Red
-    }
-    if ($unexpected.Count -gt 0) {
-        Write-Host "UNEXPECTED false-positive diagnostics on line(s): $($unexpected -join ', ')" -ForegroundColor Red
-    }
-    exit 1
+    throw "Expected CCR001 lines [$expectedLines], got [$actualLines]"
 }
-
 Write-Host "PASS: Exact match on all $($expectedLines.Count) expected diagnostics and 0 false positives!" -ForegroundColor Green
 
 # Test --severity=warning exits 0
@@ -136,4 +125,26 @@ if ($LASTEXITCODE -ne 1 -or $allCount -ne $expectedAll) {
 }
 Write-Host "PASS: --checks=* ran all checks in one TU parse ($allCount diagnostics)." -ForegroundColor Green
 
+# Both translation units include the same unsafe inline function.
+$common = Join-Path $PSScriptRoot 'msbuild\common'
+$headers = & $ExePath --check-headers --fail-on-clang-errors -DCOMMON_CONFIG=42 -DUNSAFE=2 -D_DLL -D_MT `
+    "$common\other.cpp" "$common\consumer.cpp" -- -include "$common\globals.h" 2>&1
+if ($LASTEXITCODE -ne 1 -or @($headers).Count -ne 1 -or "$headers" -notmatch "globals.h.*CCR001:.*'strlen'") {
+    throw "Expected one shared-header diagnostic, got $headers"
+}
+
+# A recoverable libclang error must be visible even when a partial AST is available.
+$broken = Join-Path $PSScriptRoot 'missing_include.cpp'
+$ErrorActionPreference = 'Continue' # Windows PowerShell wraps redirected native stderr in ErrorRecord.
+$partial = & $ExePath $broken 2>&1
+$partialExit = $LASTEXITCODE
+$strict = & $ExePath --fail-on-clang-errors $broken 2>&1
+$strictExit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($partialExit -ne 0 -or "$partial" -notmatch 'warning CCR000:.*missing_header') {
+    throw "Expected a visible incomplete-analysis warning, got $partial"
+}
+if ($strictExit -ne 2 -or "$strict" -notmatch 'error CCR000:.*missing_header') {
+    throw "Expected strict parse failure, got $strict"
+}
 exit 0

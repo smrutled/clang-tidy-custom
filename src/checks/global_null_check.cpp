@@ -25,7 +25,8 @@ struct FlowState {
     bool isNonNull(const std::string& usr) const { return nonNull.count(usr) > 0; }
 };
 
-FlowState intersectStates(const FlowState& a, const FlowState& b) {
+// A pointer is safe only on every path. A possible global alias on either path matters.
+FlowState mergePaths(const FlowState& a, const FlowState& b) {
     FlowState out;
     for (const auto& u : a.nonNull) {
         if (b.nonNull.count(u)) out.nonNull.insert(u);
@@ -266,11 +267,11 @@ private:
         return facts;
     }
 
-    void checkUseOfExprAsNonNull(CXCursor argExpr, CXCursor reportSite,
+    void checkUseOfExprAsNonNull(CXCursor argExpr,
                                  const FlowState& state, const std::string& context) {
         TrackedVar tv;
         if (resolveTrackedVar(argExpr, state, tv) && !state.isNonNull(tv.usr)) {
-            reportUncheckedUse(reportSite, tv, context);
+            reportUncheckedUse(argExpr, tv, context);
         }
     }
 
@@ -310,7 +311,7 @@ private:
             if (clang_getCursorKind(ch[0]) == CXCursor_VarDecl) visitVarDeclInit(ch[0], state);
             else visitStmt(ch[0], state);
             idx = 1;
-        } else if (ch.size() == 4) {
+        } else if (ch.size() == 4 || (ch.size() == 3 && !ctx_.headerSeparators(ifStmt).empty())) {
             visitStmt(ch[0], state);
             idx = 1;
         }
@@ -341,7 +342,7 @@ private:
         } else if (!thenExits && elseExits) {
             state = std::move(thenState);
         } else if (!thenExits && !elseExits) {
-            state = intersectStates(thenState, elseState);
+            state = mergePaths(thenState, elseState);
         }
     }
 
@@ -363,12 +364,15 @@ private:
             case CXCursor_WhileStmt: {
                 auto ch = ctx_.getChildren(stmt);
                 if (ch.size() >= 2) {
-                    if (clang_getCursorKind(ch[0]) == CXCursor_VarDecl) visitVarDeclInit(ch[0], state);
-                    else visitExpr(ch[0], state);
-                    CondFacts facts = extractConditions(ch[0], state);
+                    if (clang_getCursorKind(ch.front()) == CXCursor_VarDecl)
+                        visitVarDeclInit(ch.front(), state);
+                    CXCursor cond = ch[ch.size() - 2];
+                    visitExpr(cond, state);
+                    CondFacts facts = extractConditions(cond, state);
                     FlowState bodyState = state;
                     for (const auto& u : facts.nonNullWhenTrue) bodyState.markNonNull(u);
-                    visitStmt(ch[1], bodyState);
+                    visitStmt(ch.back(), bodyState);
+                    state = mergePaths(state, bodyState);
                 }
                 return;
             }
@@ -378,20 +382,36 @@ private:
                     FlowState bodyState = state;
                     visitStmt(ch[0], bodyState);
                     visitExpr(ch[1], bodyState);
+                    state = mergePaths(state, bodyState);
                 }
                 return;
             }
             case CXCursor_ForStmt: {
                 auto ch = ctx_.getChildren(stmt);
-                FlowState loopState = state;
-                if (!ch.empty()) {
-                    for (size_t i = 0; i + 1 < ch.size(); ++i) {
-                        visitStmt(ch[i], loopState);
-                        CondFacts f = extractConditions(ch[i], loopState);
-                        for (const auto& u : f.nonNullWhenTrue) loopState.markNonNull(u);
+                if (ch.empty()) return;
+                const auto separators = ctx_.headerSeparators(stmt);
+                size_t i = 0;
+                auto before = [&](unsigned separator) {
+                    if (i + 1 >= ch.size()) return false;
+                    unsigned offset = 0;
+                    clang_getExpansionLocation(clang_getCursorLocation(ch[i]), nullptr, nullptr, nullptr, &offset);
+                    return offset < separator;
+                };
+                CondFacts facts;
+                if (separators.size() == 2) {
+                    while (before(separators[0])) visitStmt(ch[i++], state);
+                    while (before(separators[1])) {
+                        visitStmt(ch[i], state);
+                        facts = extractConditions(ch[i++], state);
                     }
-                    visitStmt(ch.back(), loopState);
                 }
+                FlowState loopState = state;
+                for (const auto& u : facts.nonNullWhenTrue) loopState.markNonNull(u);
+                visitStmt(ch.back(), loopState);
+                // The increment may never execute (zero iterations or break).
+                state = mergePaths(state, loopState);
+                while (i + 1 < ch.size()) visitStmt(ch[i++], loopState);
+                state = mergePaths(state, loopState);
                 return;
             }
             case CXCursor_SwitchStmt: {
@@ -401,6 +421,7 @@ private:
                     for (size_t i = 1; i < ch.size(); ++i) {
                         FlowState caseState = state;
                         visitStmt(ch[i], caseState);
+                        state = mergePaths(state, caseState);
                     }
                 }
                 return;
@@ -478,6 +499,7 @@ private:
                 FlowState elseState = state;
                 for (const auto& u : facts.nonNullWhenFalse) elseState.markNonNull(u);
                 visitExpr(ch[2], elseState);
+                state = mergePaths(thenState, elseState);
             }
             return;
         }
@@ -492,6 +514,7 @@ private:
                     FlowState rhsState = state;
                     for (const auto& u : lf.nonNullWhenTrue) rhsState.markNonNull(u);
                     visitExpr(ch[1], rhsState);
+                    state = mergePaths(state, rhsState);
                     return;
                 }
                 if (op == "||") {
@@ -500,6 +523,7 @@ private:
                     FlowState rhsState = state;
                     for (const auto& u : lf.nonNullWhenFalse) rhsState.markNonNull(u);
                     visitExpr(ch[1], rhsState);
+                    state = mergePaths(state, rhsState);
                     return;
                 }
                 if (op == "=") {
@@ -544,7 +568,7 @@ private:
             auto ch = ctx_.getChildren(expr);
             if (!ch.empty()) {
                 if (op == "*") {
-                    checkUseOfExprAsNonNull(ch[0], expr, state, "dereferenced");
+                    checkUseOfExprAsNonNull(ch[0], state, "dereferenced");
                 } else if (op == "&") {
                     TrackedVar tv;
                     if (resolveTrackedVar(ch[0], state, tv)) {
@@ -559,7 +583,7 @@ private:
         if (k == CXCursor_ArraySubscriptExpr) {
             auto ch = ctx_.getChildren(expr);
             if (ch.size() == 2) {
-                checkUseOfExprAsNonNull(ch[0], expr, state, "indexed via '[]'");
+                checkUseOfExprAsNonNull(ch[0], state, "indexed via '[]'");
                 visitExpr(ch[0], state);
                 visitExpr(ch[1], state);
             }
@@ -574,7 +598,7 @@ private:
                     std::string ctxMsg = memberName.empty()
                         ? "dereferenced via '->'"
                         : ("dereferenced via '->" + memberName + "'");
-                    checkUseOfExprAsNonNull(ch[0], expr, state, ctxMsg);
+                    checkUseOfExprAsNonNull(ch[0], state, ctxMsg);
                 }
                 for (const auto& c : ch) visitExpr(c, state);
             }
@@ -602,7 +626,7 @@ private:
                     for (int argIdx : it->second) {
                         if (argIdx >= 0 && argIdx < numArgs) {
                             CXCursor arg = clang_Cursor_getArgument(expr, static_cast<unsigned>(argIdx));
-                            checkUseOfExprAsNonNull(arg, expr, state,
+                            checkUseOfExprAsNonNull(arg, state,
                                                     "passed to '" + calleeName + "' (arg " + std::to_string(argIdx + 1) + ")");
                         }
                     }
@@ -610,7 +634,7 @@ private:
                 if ((calleeName == "basic_string" || calleeName == "basic_string_view") && numArgs >= 1) {
                     CXCursor arg0 = clang_Cursor_getArgument(expr, 0);
                     if (ctx_.isPointerType(clang_getCursorType(arg0))) {
-                        checkUseOfExprAsNonNull(arg0, expr, state,
+                        checkUseOfExprAsNonNull(arg0, state,
                                                 "passed to '" + calleeName + "' constructor");
                     }
                 }

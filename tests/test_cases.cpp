@@ -241,3 +241,55 @@ void test_unsafe_cstring(char* dst, const char* src) {
     std::strcpy(dst, src); // NOLINT(unsafe-c-string-api)
 }
 
+
+void bad_loop_reset(bool run) {
+    if (!g_str) return;
+    while (run) { g_str = nullptr; break; }
+    CustomConsume(g_str); // EXPECT_CCR001
+}
+
+void bad_conditional_reset(bool reset) {
+    if (!g_str) return;
+    reset && (g_str = nullptr);
+    CustomConsume(g_str); // EXPECT_CCR001
+}
+
+void bad_ternary_reset(bool reset) {
+    if (!g_str) return;
+    reset ? (g_str = nullptr) : g_str;
+    CustomConsume(g_str); // EXPECT_CCR001
+}
+
+void bad_for_increment() {
+    for (int i = 0; i < 1; g_str = const_cast<char*>("ok")) {
+        CustomConsume(g_str); // EXPECT_CCR001
+        ++i;
+    }
+}
+
+void bad_suppressions() {
+    CustomConsume(g_str); // NOLINT(CCR0010) EXPECT_CCR001
+    CustomConsume(g_str); (void)"NOLINT"; // EXPECT_CCR001
+    CustomConsume(g_str); // NOLINT(CCR002, CCR001)
+}
+
+int bad_both_args() {
+    return std::strcmp(g_str, g_extern_str); // EXPECT_CCR001 EXPECT_CCR001
+}
+
+template<class T>
+char bad_template(T) {
+    return *g_str; // EXPECT_CCR001
+}
+
+void good_for_condition() {
+    for (; g_str; g_str = nullptr) {
+        CustomConsume(g_str);
+    }
+}
+
+void bad_do_reset() {
+    if (!g_str) return;
+    do { g_str = nullptr; } while (false);
+    CustomConsume(g_str); // EXPECT_CCR001
+}

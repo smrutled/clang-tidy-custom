@@ -1,0 +1,9 @@
+<Project>
+  <ItemGroup>
+    <App Include="safe\probe.vcxproj" AdditionalProperties="Unsafe=0" />
+    <App Include="unsafe\probe.vcxproj" AdditionalProperties="Unsafe=1" />
+  </ItemGroup>
+  <Target Name="Rebuild">
+    <MSBuild Projects="@(App)" Targets="Rebuild" BuildInParallel="true" />
+  </Target>
+</Project>

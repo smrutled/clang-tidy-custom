@@ -1,7 +1,8 @@
 #include "check.h"
 
 #include <algorithm>
-#include <fstream>
+#include <cctype>
+#include <string_view>
 #include <sstream>
 
 namespace {
@@ -11,6 +12,16 @@ std::string trim(const std::string& s) {
     if (first == std::string::npos) return {};
     const size_t last = s.find_last_not_of(" \t\r\n");
     return s.substr(first, last - first + 1);
+}
+
+// A macro defined in a header can expand at a call site in the main file.
+// Classify it using the same physical location used to emit diagnostics.
+CXSourceLocation expansionLocation(CXTranslationUnit tu, CXCursor cursor) {
+    auto loc = clang_getCursorLocation(cursor);
+    CXFile file = nullptr;
+    unsigned offset = 0;
+    clang_getExpansionLocation(loc, &file, nullptr, nullptr, &offset);
+    return file ? clang_getLocationForOffset(tu, file, offset) : loc;
 }
 
 } // namespace
@@ -82,6 +93,7 @@ std::vector<CXCursor> CheckContext::getChildren(CXCursor parent) const {
 void CheckContext::walkFunctions(CXCursor cursor,
                                  const std::function<void(CXCursor, CXCursor)>& fn) const {
     for (const auto& child : getChildren(cursor)) {
+        if (clang_Location_isInSystemHeader(expansionLocation(tu_, child))) continue;
         CXCursorKind k = clang_getCursorKind(child);
         if (k == CXCursor_FunctionDecl || k == CXCursor_CXXMethod ||
             k == CXCursor_Constructor || k == CXCursor_Destructor ||
@@ -113,7 +125,9 @@ void CheckContext::visitAllCursors(const std::function<void(CXCursor)>& fn) cons
         clang_getTranslationUnitCursor(tu_),
         [](CXCursor c, CXCursor, CXClientData data) -> CXChildVisitResult {
             auto* s = static_cast<VisitorState*>(data);
-            if (!s->ctx->options_.checkHeaders && !s->ctx->isFromMainFile(c)) {
+            const auto loc = expansionLocation(s->ctx->tu_, c);
+            if (clang_Location_isInSystemHeader(loc) ||
+                (!s->ctx->options_.checkHeaders && !clang_Location_isFromMainFile(loc))) {
                 return CXChildVisit_Continue;
             }
             (*s->fn)(c);
@@ -236,50 +250,87 @@ bool CheckContext::isDefinitelyNonNullExpr(CXCursor expr) const {
 }
 
 bool CheckContext::isFromMainFile(CXCursor c) const {
-    return clang_Location_isFromMainFile(clang_getCursorLocation(c)) != 0;
+    return clang_Location_isFromMainFile(expansionLocation(tu_, c)) != 0;
 }
 
-bool CheckContext::isLineSuppressed(const std::string& filePath, unsigned line,
+// Only comment tokens can suppress diagnostics. Cache by physical source line.
+bool CheckContext::isLineSuppressed(CXFile file, unsigned line,
                                     const std::string& checkName, const std::string& code) {
-    if (filePath.empty() || line == 0) return false;
-    auto it = fileLinesCache_.find(filePath);
-    if (it == fileLinesCache_.end()) {
-        std::vector<std::string> lines;
-        std::ifstream ifs(filePath);
-        std::string l;
-        while (std::getline(ifs, l)) {
-            lines.push_back(std::move(l));
-        }
-        it = fileLinesCache_.emplace(filePath, std::move(lines)).first;
-    }
-    const auto& lines = it->second;
-    auto hasNoLint = [&](const std::string& s, bool nextLine) {
-        std::string tag = nextLine ? "NOLINTNEXTLINE" : "NOLINT";
-        size_t pos = s.find(tag);
-        if (pos == std::string::npos) return false;
-        if (!nextLine && s.compare(pos, 14, "NOLINTNEXTLINE") == 0) return false;
-        size_t after = pos + tag.size();
-        if (after < s.size() && s[after] == '(') {
-            size_t close = s.find(')', after);
-            if (close != std::string::npos) {
-                std::string inside = s.substr(after + 1, close - after - 1);
-                return inside == "*" ||
-                       inside.find(checkName) != std::string::npos ||
-                       inside.find(code) != std::string::npos;
+    auto [it, inserted] = comments_.try_emplace(file);
+    auto& comments = it->second;
+    if (inserted) {
+        size_t size = 0;
+        const char* text = clang_getFileContents(tu_, file, &size);
+        if (!text || std::string_view(text, size).find("NOLINT") == std::string_view::npos)
+            return false;
+        auto range = clang_getRange(clang_getLocationForOffset(tu_, file, 0),
+                                    clang_getLocationForOffset(tu_, file, static_cast<unsigned>(size)));
+        CXToken* tokens = nullptr;
+        unsigned count = 0;
+        clang_tokenize(tu_, range, &tokens, &count);
+        for (unsigned i = 0; i < count; ++i) {
+            if (clang_getTokenKind(tokens[i]) != CXToken_Comment) continue;
+            unsigned row = 0;
+            clang_getSpellingLocation(clang_getTokenLocation(tu_, tokens[i]), nullptr, &row, nullptr, nullptr);
+            std::istringstream lines(cxToString(clang_getTokenSpelling(tu_, tokens[i])));
+            std::string part;
+            while (std::getline(lines, part)) {
+                if (part.find("NOLINT") != std::string::npos) comments[row] += " " + part;
+                ++row;
             }
         }
-        return true;
-    };
+        if (tokens) clang_disposeTokens(tu_, tokens, count);
+    }
 
-    if (line <= lines.size() && hasNoLint(lines[line - 1], false)) return true;
-    if (line >= 2 && (line - 1) <= lines.size() && hasNoLint(lines[line - 2], true)) return true;
-    return false;
+    auto matches = [&](unsigned row, const std::string& tag) {
+        auto found = comments.find(row);
+        if (found == comments.end()) return false;
+        const auto& text = found->second;
+        auto word = [](unsigned char c) { return std::isalnum(c) || c == '_'; };
+        for (size_t pos = text.find(tag); pos != std::string::npos; pos = text.find(tag, pos + 1)) {
+            size_t end = pos + tag.size();
+            if ((pos && word(text[pos - 1])) || (end < text.size() && word(text[end]))) continue;
+            if (end == text.size() || text[end] != '(') return true;
+            size_t close = text.find(')', end);
+            if (close == std::string::npos) continue;
+            std::istringstream names(text.substr(end + 1, close - end - 1));
+            std::string name;
+            while (std::getline(names, name, ',')) {
+                name = trim(name);
+                if (name == "*" || name == code || name == checkName) return true;
+            }
+        }
+        return false;
+    };
+    return matches(line, "NOLINT") || matches(line - 1, "NOLINTNEXTLINE");
+}
+
+// libclang omits empty for-loop clauses from its child list.
+std::vector<unsigned> CheckContext::headerSeparators(CXCursor stmt) const {
+    std::vector<unsigned> offsets;
+    CXToken* tokens = nullptr;
+    unsigned count = 0;
+    clang_tokenize(tu_, clang_getCursorExtent(stmt), &tokens, &count);
+    int depth = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        auto token = cxToString(clang_getTokenSpelling(tu_, tokens[i]));
+        if (token == "(" || token == "{" || token == "[") ++depth;
+        else if (token == ")" || token == "}" || token == "]") {
+            if (--depth == 0) break;
+        } else if (token == ";" && depth == 1) {
+            unsigned offset = 0;
+            clang_getExpansionLocation(clang_getTokenLocation(tu_, tokens[i]), nullptr, nullptr, nullptr, &offset);
+            offsets.push_back(offset);
+        }
+    }
+    if (tokens) clang_disposeTokens(tu_, tokens, count);
+    return offsets;
 }
 
 void CheckContext::emit(CXCursor locCursor, const std::string& code,
                         const std::string& checkName, const std::string& message) {
-    CXSourceLocation loc = clang_getCursorLocation(locCursor);
-    if (!options_.checkHeaders && !clang_Location_isFromMainFile(loc)) {
+    CXSourceLocation loc = expansionLocation(tu_, locCursor);
+    if (clang_Location_isInSystemHeader(loc) || (!options_.checkHeaders && !clang_Location_isFromMainFile(loc))) {
         return;
     }
     CXFile file = nullptr;
@@ -288,7 +339,7 @@ void CheckContext::emit(CXCursor locCursor, const std::string& code,
     std::string fileName = file ? cxToString(clang_getFileName(file)) : "";
     if (fileName.empty() || line == 0) return;
 
-    if (isLineSuppressed(fileName, line, checkName, code)) return;
+    if (isLineSuppressed(file, line, checkName, code)) return;
 
     auto key = std::make_tuple(fileName, line, col, code);
     if (emittedKeys_.count(key)) return;
@@ -375,68 +426,4 @@ std::vector<std::unique_ptr<Check>> CheckRegistry::createEnabledChecks(const std
         }
     }
     return result;
-}
-
-// ============================================================================
-// AnalysisRunner
-// ============================================================================
-
-AnalysisRunner::AnalysisRunner(const AnalyzerOptions& options)
-    : options_(options),
-      checks_(CheckRegistry::instance().createEnabledChecks(options.checksFilter)) {}
-
-bool AnalysisRunner::analyzeFile(const std::string& filePath,
-                                 const std::vector<std::string>& clangArgs,
-                                 std::vector<Diagnostic>& outDiagnostics,
-                                 std::string& errorOut) {
-    CXIndex index = clang_createIndex(0, options_.showClangErrors ? 1 : 0);
-    if (!index) {
-        errorOut = "libclang failed to create CXIndex.";
-        return false;
-    }
-
-    std::vector<const char*> cArgs;
-    cArgs.reserve(clangArgs.size());
-    for (const auto& a : clangArgs) {
-        cArgs.push_back(a.c_str());
-    }
-
-    CXTranslationUnit tu = nullptr;
-    CXErrorCode err = clang_parseTranslationUnit2(
-        index,
-        filePath.c_str(),
-        cArgs.data(),
-        static_cast<int>(cArgs.size()),
-        nullptr,
-        0,
-        CXTranslationUnit_KeepGoing,
-        &tu);
-
-    if (err != CXError_Success || !tu) {
-        clang_disposeIndex(index);
-        errorOut = "libclang failed to parse '" + filePath + "' (CXErrorCode=" +
-                   std::to_string(static_cast<int>(err)) + ").";
-        return false;
-    }
-
-    if (options_.showClangErrors) {
-        unsigned nDiags = clang_getNumDiagnostics(tu);
-        unsigned dispOpts = clang_defaultDiagnosticDisplayOptions();
-        for (unsigned i = 0; i < nDiags; ++i) {
-            CXDiagnostic d = clang_getDiagnostic(tu, i);
-            if (clang_getDiagnosticSeverity(d) >= CXDiagnostic_Error) {
-                errorOut += cxToString(clang_formatDiagnostic(d, dispOpts)) + "\n";
-            }
-            clang_disposeDiagnostic(d);
-        }
-    }
-
-    CheckContext ctx(tu, options_, outDiagnostics);
-    for (const auto& check : checks_) {
-        check->run(ctx);
-    }
-
-    clang_disposeTranslationUnit(tu);
-    clang_disposeIndex(index);
-    return true;
 }

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.22)
 project(cpp-custom-rules LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -57,7 +57,7 @@ set(_LIBCLANG_BIN_DIR "${_LLVM_ROOT}/bin")
 set(CLANG_RESOURCE_DIR "" CACHE PATH "Clang builtin resource directory")
 if(NOT CLANG_RESOURCE_DIR AND EXISTS "${_LIBCLANG_LIB_DIR}/clang")
     file(GLOB _clang_vers LIST_DIRECTORIES true "${_LIBCLANG_LIB_DIR}/clang/*")
-    list(SORT _clang_vers ORDER DESCENDING)
+    list(SORT _clang_vers COMPARE NATURAL ORDER DESCENDING)
     foreach(_v ${_clang_vers})
         if(IS_DIRECTORY "${_v}")
             set(CLANG_RESOURCE_DIR "${_v}")
@@ -76,6 +76,7 @@ set(CHECK_SOURCES
 
 add_executable(cpp-custom-rules
     src/main.cpp
+    src/analysis_runner.cpp
     src/check.cpp
     ${CHECK_SOURCES}
 )
@@ -109,4 +110,22 @@ if(EXISTS "${_LIBCLANG_BIN_DIR}/libclang.dll")
     set_tests_properties(CppCustomRulesSuite PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_LIBCLANG_BIN_DIR}"
     )
+endif()
+
+# Exercise the checked-in targets against a real consumer, including with Ninja builds.
+if(MSVC)
+    find_program(CCR_MSBUILD MSBuild HINTS "$ENV{VSINSTALLDIR}/MSBuild/Current/Bin")
+    if(CMAKE_VS_MSBUILD_COMMAND)
+        set(CCR_MSBUILD "${CMAKE_VS_MSBUILD_COMMAND}")
+    endif()
+    if(CCR_MSBUILD)
+        add_test(NAME MSBuildIntegration
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_msbuild.ps1"
+                -MSBuild "${CCR_MSBUILD}"
+                -ExePath "$<TARGET_FILE:cpp-custom-rules>"
+                -WorkDir "${CMAKE_CURRENT_BINARY_DIR}/MSBuild test/$<CONFIG>")
+    else()
+        message(STATUS "MSBuild not found; skipping MSBuildIntegration")
+    endif()
 endif()

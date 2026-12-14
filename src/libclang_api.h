@@ -70,7 +70,7 @@ enum CXCursorKind {
     CXCursor_CXXConstCastExpr       = 127,
     CXCursor_CXXFunctionalCastExpr  = 128,
     CXCursor_CXXNullPtrLiteralExpr  = 131,
-    CXCursor_GNUNullExpr            = 132,
+    CXCursor_GNUNullExpr            = 123,
     CXCursor_CXXThrowExpr           = 133,
     CXCursor_CXXNewExpr             = 134,
     CXCursor_CXXDeleteExpr          = 135,
@@ -214,12 +214,18 @@ CINDEX_LINKAGE unsigned clang_isConstQualifiedType(CXType T);
 // Locations & Files
 CINDEX_LINKAGE CXSourceLocation clang_getCursorLocation(CXCursor);
 CINDEX_LINKAGE CXSourceRange clang_getCursorExtent(CXCursor);
+CINDEX_LINKAGE int clang_Location_isInSystemHeader(CXSourceLocation location);
 CINDEX_LINKAGE int clang_Location_isFromMainFile(CXSourceLocation location);
 CINDEX_LINKAGE void clang_getSpellingLocation(CXSourceLocation location, CXFile* file,
                                               unsigned* line, unsigned* column, unsigned* offset);
 CINDEX_LINKAGE void clang_getExpansionLocation(CXSourceLocation location, CXFile* file,
                                                unsigned* line, unsigned* column, unsigned* offset);
 CINDEX_LINKAGE CXString clang_getFileName(CXFile SFile);
+
+CINDEX_LINKAGE const char* clang_getFileContents(CXTranslationUnit, CXFile, size_t*);
+CINDEX_LINKAGE CXSourceLocation clang_getLocationForOffset(CXTranslationUnit, CXFile, unsigned);
+CINDEX_LINKAGE CXSourceRange clang_getRange(CXSourceLocation, CXSourceLocation);
+CINDEX_LINKAGE CXSourceLocation clang_getTokenLocation(CXTranslationUnit, CXToken);
 
 // Tokens
 CINDEX_LINKAGE void clang_tokenize(CXTranslationUnit TU, CXSourceRange Range,
